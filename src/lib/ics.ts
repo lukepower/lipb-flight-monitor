@@ -72,7 +72,7 @@ export function vfrWindowsIcs(
     "X-WR-TIMEZONE:Europe/Rome",
   ];
   for (const { window, weatherNote, quality, limitedBy, quiet } of events) {
-    const title = `VFR hole ${formatLocalHm(window.start)}–${formatLocalHm(window.end)} LT (${window.durationMin} min)`;
+    const title = `VFR gap ${formatLocalHm(window.start)}–${formatLocalHm(window.end)} LT (${window.durationMin} min)`;
     const desc = [
       `Times in this title are Bolzano local (Europe/Rome). Calendar DTSTART/DTEND are UTC.`,
       `Traffic-free VFR window at ${LIPB.nameEn} / ${LIPB.nameDe} (${LIPB.icao}).`,

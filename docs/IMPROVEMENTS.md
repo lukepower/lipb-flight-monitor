@@ -55,3 +55,15 @@ At `LIPB`, VFR operations are prohibited inside the **ATZ** while an IFR arrival
 - **Solution**:
   - Added [`HangarAutoRefresh`](../src/components/hangar-auto-refresh.tsx) inside [`SiteHeaderShell`](../src/components/site-header-shell.tsx) which triggers `router.refresh()` every 3 minutes while the tab is visible (`document.visibilityState === "visible"`).
   - Standardized `opsDown` and `<DataSourceStatus />` handling across `/` and `/tomorrow`.
+
+### 2.7 Predicted Times, Late Flights and Gaps That Survive Delays (`src/lib/forecast.ts`, `src/lib/tracking.ts`, `src/lib/occupancy.ts`)
+- **Problem**: The board took scheduled times as exact and treated any flight past its time as flown. On 26 Dec 2026 at 15:40 it offered a hole until 17:08; BQ1954, planned 14:25, took off inside it at 15:43.
+- **Solution**:
+  - Flights that are due but unseen stay on the board as late, or unconfirmed when the live board is down, and block gaps until 3 h after their predicted time.
+  - Every flight gets a predicted time and range, learned from the archive. Gaps are solid only where they survive that range.
+  - Replay of 82 archived days (planned from the schedule): median departure error 12 → 9 min, arrivals 14 → 13 min, return arrivals once the outbound has left 14 → 8 min. 45+ min gaps hit by a scheduled flight fell from 63% to 23%; the number offered fell from 220 to 186.
+  - **Limit**: about 76% of those gaps still saw unscheduled traffic, so the UI says "no known traffic" and shows how often that time was clear.
+
+### 2.8 Decision-First Today and Tomorrow (`src/components/day-view.tsx`, `src/lib/decision.ts`)
+- **Problem**: On a phone the timeline started about 1,945 px down, below METAR, TAF and turbulence. Flights and holes were two separate lists.
+- **Solution**: Decision card, timeline, short weather block, then one list in time order. Weather warnings (low visibility, Föhn, turbulence, missing data) stay visible while the full strips are folded. On a 390 px screen the timeline now starts 440 to 550 px down.

@@ -31,7 +31,7 @@ export default async function WeekPage({
             key={day.dateLocal}
             day={day}
             minMinutes={minMinutes}
-            collapseMovements
+            generatedAt={week.generatedAt}
           />
         ))}
       </main>

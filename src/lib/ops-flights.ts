@@ -616,7 +616,11 @@ export function mergeMovements(
       id: sched.id,
       flightNumber: opsM.flightNumber || sched.flightNumber,
       otherAirport: opsM.otherAirport || sched.otherAirport,
-      otherCity: opsM.otherCity || sched.otherCity,
+      // FlightAware names the airport ("Kastrup"); keep the timetable's city
+      // unless the flight really goes somewhere else.
+      otherCity: sameAirport(opsM.otherAirport, sched.otherAirport)
+        ? sched.otherCity || opsM.otherCity
+        : opsM.otherCity || sched.otherCity,
       at: opsM.at,
       scheduledAt: sched.scheduledAt ?? sched.at,
       source: "ops",

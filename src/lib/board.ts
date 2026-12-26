@@ -71,6 +71,7 @@ import {
   type WeatherQuality,
 } from "@/lib/weather";
 import { trackMovements } from "@/lib/tracking";
+import type { LaterWeather } from "@/lib/weather-summary";
 import { fetchWebcams, type WebcamBundle } from "@/lib/webcams";
 import { fetchWaveRisk, type WaveRiskBundle } from "@/lib/wave-risk";
 import {
@@ -137,6 +138,8 @@ export type WindowView = SerializedInterval & {
   soft: SerializedInterval;
   /** Flight that could cut in just before the start or after the end. */
   limitedBy: { start: string | null; end: string | null };
+  /** Movement id behind `limitedBy.end`. */
+  endFlightId: string | null;
   /** Archived days without unscheduled IFR at this time of day. */
   quiet: QuietRecord | null;
 };
@@ -266,6 +269,7 @@ function serWindow(
       start: limitLabel(window.limitedBy?.start),
       end: limitLabel(window.limitedBy?.end),
     },
+    endFlightId: window.limitedBy?.end?.id ?? null,
     quiet: quietRecord(
       localMinutes(foldStart),
       localMinutes(window.end),
@@ -351,11 +355,27 @@ export async function loadWeather() {
   return { metar, taf, model };
 }
 
+/** Worst forecast across the daylight that is still ahead. */
+export function daylightWeather(
+  dateLocal: string,
+  taf: TafBundle,
+  model: ModelHour[] | ModelForecast,
+  now: Date,
+): LaterWeather | null {
+  const day = daylightForDate(dateLocal);
+  const start = now > day.vfrStart ? now : day.vfrStart;
+  if (start >= day.vfrEnd) return null;
+  return weatherForWindow(start, day.vfrEnd, taf, asModelForecast(model).hours);
+}
+
 export async function loadHangar(now = new Date()): Promise<{
   today: DayBoard;
   tomorrow: DayBoard;
   metar: MetarBundle;
   taf: TafBundle;
+  /** Worst weather in today's remaining daylight; null after dark. */
+  todayLater: LaterWeather | null;
+  tomorrowLater: LaterWeather | null;
   ops: OpsBundle;
   waveRisk: WaveRiskBundle;
   tomorrowWaveRisk: WaveRiskBundle;
@@ -437,6 +457,8 @@ export async function loadHangar(now = new Date()): Promise<{
     ),
     metar,
     taf,
+    todayLater: daylightWeather(today, taf, model, now),
+    tomorrowLater: daylightWeather(tomorrow, taf, model, now),
     ops,
     waveRisk,
     tomorrowWaveRisk,

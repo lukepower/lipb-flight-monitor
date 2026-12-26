@@ -71,9 +71,9 @@ export function SeasonBoard({
         </h2>
         <p className="mt-1 max-w-2xl text-sm text-[#d7d2c4]/65">
           Traffic only — airport programmazione (scheduled + ferry + charter).
-          Holes shorter than {minMinutes}{" "}
+          Gaps shorter than {minMinutes}{" "}
           min are ignored. Color is relative to the fullest cell this season:
-          cool → gold → orange (most hole minutes that weekday/hour, Bolzano
+          cool → gold → orange (most gap minutes that weekday/hour, Bolzano
           local). Weather is not applied here.
         </p>
         <div className="mt-5 overflow-x-auto">
@@ -120,7 +120,7 @@ export function SeasonBoard({
         <div
           className="mt-4 flex max-w-xs items-center gap-2 text-[10px] font-medium tracking-wide text-[#d7d2c4]/50 uppercase"
           role="img"
-          aria-label="Heatmap scale: cool empty cells to orange fullest cells, relative to the season maximum hole minutes"
+          aria-label="Heatmap scale: cool empty cells to orange fullest cells, relative to the season maximum gap minutes"
         >
           <span aria-hidden="true">Empty</span>
           <div
@@ -203,7 +203,7 @@ export function SeasonBoard({
         </h2>
         {bestDays.length === 0 ? (
           <p className="mt-3 text-sm text-[#d7d2c4]/75">
-            No remaining day has a hole of {minMinutes} minutes or more.
+            No remaining day has a gap of {minMinutes} minutes or more.
           </p>
         ) : (
           <ol className="mt-4 divide-y divide-white/6">
@@ -221,7 +221,7 @@ export function SeasonBoard({
                     <span className="font-mono">{d.dateLocal}</span>
                   </span>
                   <span className="font-mono text-sm text-[#d7d2c4]/65">
-                    {d.windowCount} holes · {hoursGreen} h green
+                    {d.windowCount} gaps · {hoursGreen} h green
                   </span>
                 </li>
               );

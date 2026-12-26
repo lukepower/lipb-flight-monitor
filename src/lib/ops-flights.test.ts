@@ -221,6 +221,15 @@ describe("mergeMovements", () => {
     expect(merged.some((m) => m.flightNumber === "TJD265")).toBe(true);
     expect(merged.some((m) => m.flightNumber === "BN2110")).toBe(true);
   });
+
+  it("keeps the timetable's city unless the flight goes elsewhere", () => {
+    const plan = [sched("BQ1943", "departure", "2026-09-05", "11:35", "CPH", "Copenhagen")];
+    const live = (otherAirport: string, otherCity: string) => [
+      { ...plan[0], id: "ops-1", source: "ops" as const, otherAirport, otherCity },
+    ];
+    expect(mergeMovements(plan, live("CPH", "Kastrup"))[0].otherCity).toBe("Copenhagen");
+    expect(mergeMovements(plan, live("BLL", "Billund"))[0].otherCity).toBe("Billund");
+  });
 });
 
 describe("LIVE badge", () => {

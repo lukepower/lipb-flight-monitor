@@ -37,7 +37,7 @@ export function Disclaimer({ minMinutes }: { minMinutes?: HoleThreshold }) {
             departures (public ops idents only), not an official airport log.
             Local circuits stay off the list. Confirm with Bolzano AFIU{" "}
             {AFIU_FREQ}, AIP and NOTAM. TAF is official aviation weather;
-            Open-Meteo hours and hole soundings are a model — gusts at 10 m
+            Open-Meteo hours and gap soundings are a model — gusts at 10 m
             only; mountain-wave and shear flags (≤ 3500 m MSL, regional grid)
             are inferred, not observed turbulence. Sky shows MeteoAM SWLL and
             Italy GAFOR zone bulletins as informational Italian products;

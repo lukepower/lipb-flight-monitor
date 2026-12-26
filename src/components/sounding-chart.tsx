@@ -406,7 +406,7 @@ export function SoundingPanel({
       </div>
       <table className="mt-3 w-full text-left font-mono text-[11px] text-[#d7d2c4]/85">
         <caption className="sr-only">
-          Model sounding levels for this VFR hole
+          Model sounding levels for this VFR gap
         </caption>
         <thead className="text-[#d7d2c4]/50">
           <tr>
