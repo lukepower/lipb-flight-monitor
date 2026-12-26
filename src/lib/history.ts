@@ -6,6 +6,7 @@ import {
   readdir,
   readFile,
   rename,
+  stat,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -35,7 +36,8 @@ export {
   parseCalendarMonth,
 } from "@/lib/calendar-date";
 
-export const RETENTION_DAYS = 180;
+/** Two years, so the forecast can compare the same season year on year. */
+export const RETENTION_DAYS = 730;
 export const MAX_DAY_FILE_BYTES = 2 * 1024 * 1024;
 export const COALESCE_MS = 5 * 60_000;
 
@@ -49,6 +51,8 @@ export type AsFlownMovement = {
   dateLocal: string;
   aircraft?: string;
   operator?: string;
+  /** Planned time on the day, kept because later schedule imports replace it. */
+  scheduledAt?: string;
 };
 
 export type DayHistoryFile = {
@@ -68,7 +72,6 @@ export type SnapshotResult = {
 
 type LegacyRow = AsFlownMovement & {
   status?: MovementStatus;
-  scheduledAt?: string;
   source?: string;
 };
 
@@ -76,7 +79,7 @@ let lastSnapshotAt = 0;
 let inFlight: Promise<SnapshotResult> | null = null;
 let writeChain: Promise<unknown> = Promise.resolve();
 
-function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
+export function withWriteLock<T>(fn: () => Promise<T>): Promise<T> {
   const run = writeChain.then(fn, fn);
   writeChain = run.then(
     () => undefined,
@@ -176,6 +179,9 @@ export function serializeAsFlown(m: Movement): AsFlownMovement {
   };
   if (m.aircraft) out.aircraft = m.aircraft;
   if (m.operator) out.operator = m.operator;
+  if (m.scheduledAt && !Number.isNaN(m.scheduledAt.getTime())) {
+    out.scheduledAt = m.scheduledAt.toISOString();
+  }
   return out;
 }
 
@@ -191,6 +197,9 @@ export function deserializeAsFlown(row: AsFlownMovement): Movement {
     source: "ops",
     aircraft: row.aircraft,
     operator: row.operator,
+    ...(typeof row.scheduledAt === "string"
+      ? { scheduledAt: new Date(row.scheduledAt) }
+      : {}),
   };
 }
 
@@ -223,8 +232,9 @@ export function preferMovement(
   if (a && !b) return a;
   const existingAt = Date.parse(a!.at);
   const incomingAt = Date.parse(b!.at);
-  if (incomingAt > existingAt) return b!;
-  return a!;
+  const winner = incomingAt > existingAt ? b! : a!;
+  const scheduledAt = winner.scheduledAt ?? a!.scheduledAt ?? b!.scheduledAt;
+  return scheduledAt ? { ...winner, scheduledAt } : winner;
 }
 
 async function ensureDir(root: string): Promise<void> {
@@ -235,11 +245,7 @@ function dayFileJson(data: DayHistoryFile): string {
   return `${JSON.stringify(data)}\n`;
 }
 
-async function atomicWriteJson(
-  filePath: string,
-  data: DayHistoryFile,
-): Promise<void> {
-  const json = dayFileJson(data);
+export async function atomicWriteJson(filePath: string, json: string): Promise<void> {
   const bytes = Buffer.byteLength(json, "utf8");
   if (bytes > MAX_DAY_FILE_BYTES) {
     throw new Error("day file exceeds max size");
@@ -259,29 +265,44 @@ async function atomicWriteJson(
   }
 }
 
+type LoadedDay = { day: DayHistoryFile; raw: string };
+
+/** Parsed day files, reused until the file changes on disk. */
+const dayCache = new Map<
+  string,
+  { mtimeMs: number; size: number; loaded: LoadedDay | null }
+>();
+
 async function readDayFile(
   dateLocal: string,
   root: string,
-): Promise<{ day: DayHistoryFile; raw: string } | null> {
+): Promise<LoadedDay | null> {
   const filePath = dayFilePath(dateLocal, root);
   if (!filePath) return null;
   try {
-    const raw = await readFile(filePath, "utf8");
-    if (Buffer.byteLength(raw, "utf8") > MAX_DAY_FILE_BYTES) return null;
-    const parsed = JSON.parse(raw) as DayHistoryFile;
-    if (parsed.dateLocal !== dateLocal || !Array.isArray(parsed.movements)) {
-      return null;
-    }
-    const movements = parsed.movements
-      .map((m) => sanitizeAsFlown(m as LegacyRow))
-      .filter((m): m is AsFlownMovement => m != null);
-    return {
-      raw,
-      day: { dateLocal: parsed.dateLocal, movements },
-    };
+    const { mtimeMs, size } = await stat(filePath);
+    const hit = dayCache.get(filePath);
+    if (hit && hit.mtimeMs === mtimeMs && hit.size === size) return hit.loaded;
+    const loaded =
+      size > MAX_DAY_FILE_BYTES
+        ? null
+        : parseDayFile(await readFile(filePath, "utf8"), dateLocal);
+    dayCache.set(filePath, { mtimeMs, size, loaded });
+    return loaded;
   } catch {
     return null;
   }
+}
+
+function parseDayFile(raw: string, dateLocal: string): LoadedDay | null {
+  const parsed = JSON.parse(raw) as DayHistoryFile;
+  if (parsed.dateLocal !== dateLocal || !Array.isArray(parsed.movements)) {
+    return null;
+  }
+  const movements = parsed.movements
+    .map((m) => sanitizeAsFlown(m as LegacyRow))
+    .filter((m): m is AsFlownMovement => m != null);
+  return { raw, day: { dateLocal: parsed.dateLocal, movements } };
 }
 
 /** Load an archived day for browse UI (retention window enforced). */
@@ -350,6 +371,7 @@ export async function pruneHistory(
       if (!filePath) continue;
       try {
         await unlink(filePath);
+        dayCache.delete(filePath);
         removed += 1;
       } catch {
         /* ignore */
@@ -432,7 +454,8 @@ export async function upsertFromOpsBundle(
         movementCount += merged.length;
         continue;
       }
-      await atomicWriteJson(filePath, payload);
+      await atomicWriteJson(filePath, json);
+      dayCache.delete(filePath);
       written.push(dateLocal);
       movementCount += merged.length;
     }
@@ -469,6 +492,8 @@ export async function runHistorySnapshot(options: {
   root?: string;
   coalesceMs?: number;
   force?: boolean;
+  /** Runs after the archive is written; its failure never fails the snapshot. */
+  afterWrite?: (bundle: OpsBundle) => Promise<void>;
 }): Promise<SnapshotResult> {
   if (inFlight) return inFlight;
 
@@ -503,6 +528,11 @@ export async function runHistorySnapshot(options: {
         root: options.root,
         now: options.now,
       });
+      try {
+        await options.afterWrite?.(bundle);
+      } catch (err) {
+        console.error("[history] forecast log failed", err);
+      }
       lastSnapshotAt = Date.now();
       return {
         ok: true,

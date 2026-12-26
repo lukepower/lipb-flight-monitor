@@ -34,6 +34,15 @@ export type MovementTracking =
   | "no-record"
   | "inferred";
 
+export type MovementForecast = {
+  predictedAt: Date;
+  earliest: Date;
+  latest: Date;
+  /** Best evidence available, strongest first. */
+  basis: "actual" | "live" | "rotation" | "schedule";
+  basisText: string;
+};
+
 export type Movement = {
   id: string;
   flightNumber: string;
@@ -53,6 +62,8 @@ export type Movement = {
   /** Inbound that has left its origin. */
   airborne?: boolean;
   tracking?: MovementTracking;
+  /** When set, `at` is the predicted time and this holds its range. */
+  forecast?: MovementForecast;
 };
 
 /** Yellow LIVE pill: airborne or taxiing at LIPB today — never a later day's plan. */
@@ -130,6 +141,13 @@ export type VfrWindow = Interval & {
   dateLocal: string;
   durationMin: number;
   nearbyMovements: number;
+  /**
+   * Hole at the predicted times. `start`–`end` is the solid part, which stays
+   * clear of scheduled traffic across its usual range of delays.
+   */
+  soft?: Interval;
+  /** Flights whose range cuts the solid part short. */
+  limitedBy?: { start?: Movement; end?: Movement };
 };
 
 function occupancyFor(movement: Movement): { atz: Interval; sector: Interval } {
@@ -307,38 +325,80 @@ export function invertFree(
   return holes;
 }
 
+/** Everything the flight might occupy, given how early or late it may be. */
+function occupancyRange(m: Movement): Interval {
+  const earliest = m.forecast?.earliest ?? m.at;
+  const latest = m.forecast?.latest ?? m.at;
+  const first = occupancyFor({ ...m, at: earliest });
+  const last = occupancyFor({ ...m, at: latest });
+  return {
+    start: new Date(
+      Math.min(first.atz.start.getTime(), first.sector.start.getTime()),
+    ),
+    end: new Date(Math.max(last.atz.end.getTime(), last.sector.end.getTime())),
+  };
+}
+
+/** Never flew as far as we know, so it no longer blocks anything. */
+function stillCounts(m: Movement): boolean {
+  return m.tracking !== "no-record";
+}
+
+/** Holes at the predicted times, before allowing for early or late traffic. */
+export function softHolesForDay(
+  dateLocal: string,
+  movements: Movement[],
+): Interval[] {
+  const day = daylightForDate(dateLocal);
+  if (day.vfrEnd <= day.vfrStart) return [];
+  const counted = movements.filter(
+    (m) => m.dateLocal === dateLocal && stillCounts(m),
+  );
+  return invertFree({ start: day.vfrStart, end: day.vfrEnd }, [
+    ...mergeOccupied(counted, "atz"),
+    ...mergeOccupied(counted, "sector"),
+  ]);
+}
+
 export function vfrWindowsForDay(
   dateLocal: string,
   movements: Movement[],
   minMinutes = MIN_WINDOW_MINUTES,
 ): VfrWindow[] {
-  const day = daylightForDate(dateLocal);
-  if (day.vfrEnd <= day.vfrStart) return [];
-  const dayMovements = movements.filter((m) => m.dateLocal === dateLocal);
-  const atz = mergeOccupied(dayMovements, "atz");
-  const sector = mergeOccupied(dayMovements, "sector");
-  const busy = [...atz, ...sector];
-  const holes = invertFree(
-    { start: day.vfrStart, end: day.vfrEnd },
-    busy,
+  const dayMovements = movements.filter(
+    (m) => m.dateLocal === dateLocal && stillCounts(m),
   );
-  return holes
-    .map((hole) => {
-      const durationMin = minutesBetween(hole.start, hole.end);
-      const nearbyMovements = dayMovements.filter((m) => {
-        const delta = Math.min(
-          Math.abs(m.at.getTime() - hole.start.getTime()),
-          Math.abs(m.at.getTime() - hole.end.getTime()),
+  const ranges = dayMovements.map((movement) => ({
+    movement,
+    ...occupancyRange(movement),
+  }));
+  return softHolesForDay(dateLocal, movements)
+    .flatMap((soft) =>
+      invertFree(soft, ranges).map((hole) => {
+        const durationMin = minutesBetween(hole.start, hole.end);
+        const nearbyMovements = dayMovements.filter((m) => {
+          const delta = Math.min(
+            Math.abs(m.at.getTime() - hole.start.getTime()),
+            Math.abs(m.at.getTime() - hole.end.getTime()),
+          );
+          return delta <= 90 * 60_000;
+        }).length;
+        const cutsStart = ranges.find(
+          (r) => r.end.getTime() === hole.start.getTime(),
         );
-        return delta <= 90 * 60_000;
-      }).length;
-      return {
-        ...hole,
-        dateLocal,
-        durationMin,
-        nearbyMovements,
-      };
-    })
+        const cutsEnd = ranges.find(
+          (r) => r.start.getTime() === hole.end.getTime(),
+        );
+        return {
+          ...hole,
+          dateLocal,
+          durationMin,
+          nearbyMovements,
+          soft,
+          limitedBy: { start: cutsStart?.movement, end: cutsEnd?.movement },
+        };
+      }),
+    )
     .filter((w) => w.durationMin >= minMinutes)
     .sort((a, b) => {
       if (b.durationMin !== a.durationMin) return b.durationMin - a.durationMin;

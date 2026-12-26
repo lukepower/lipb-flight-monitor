@@ -64,6 +64,12 @@ export function formatLocalHm(date: Date, timeZone: string = TZ): string {
   );
 }
 
+/** Minutes since local midnight. */
+export function localMinutes(date: Date, timeZone: string = TZ): number {
+  const [h, m] = formatLocalHm(date, timeZone).split(":").map(Number);
+  return h * 60 + m;
+}
+
 export function formatUtcHm(date: Date): string {
   return `${formatLocal(
     date,

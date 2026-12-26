@@ -1,4 +1,9 @@
-import { fetchLiveOps } from "@/lib/ops-flights";
+import { fetchLiveOps, type OpsBundle } from "@/lib/ops-flights";
+import {
+  loadForecastStats,
+  logForecasts,
+  withPlannedTimes,
+} from "@/lib/forecast-archive";
 import { authorizeCron, runHistorySnapshot } from "@/lib/history";
 
 export const dynamic = "force-dynamic";
@@ -22,8 +27,15 @@ export async function POST(request: Request) {
     return unauthorized();
   }
 
+  let board: OpsBundle | undefined;
   const result = await runHistorySnapshot({
-    fetchOps: () => fetchLiveOps(),
+    fetchOps: async () => {
+      board = await fetchLiveOps();
+      return withPlannedTimes(board);
+    },
+    afterWrite: async () => {
+      if (board) await logForecasts(board, await loadForecastStats());
+    },
   });
 
   if (!result.ok) {
