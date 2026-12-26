@@ -41,7 +41,7 @@ describe("ICS feeds", () => {
     expect(ics).toMatch(/DTSTART:20260905T060000Z/);
     expect(ics).toMatch(/DTEND:20260905T080000Z/);
     expect(ics).toContain("URL:https://example.test/");
-    expect(ics).toContain("VFR hole 08:00");
+    expect(ics).toContain("VFR gap 08:00");
   });
 
   it("emits IFR movement and ATZ-busy events", () => {

@@ -15,7 +15,8 @@ export { isLiveMovement } from "@/lib/occupancy";
 
 const CACHE_MS = 3 * 60_000;
 const FETCH_MS = 12_000;
-const MATCH_MS = 3 * 60 * 60_000;
+/** Same flight number, same day: archived delays run past six hours. */
+const MATCH_MS = 8 * 60 * 60_000;
 const AIRPORT_MATCH_MS = 90 * 60_000;
 
 /** Direct airport board HTML (jina markdown proxy is frequently 403'd). */
@@ -150,6 +151,7 @@ type RawOps = {
   estimated: boolean;
   aircraft: string;
   section: string;
+  airborne: boolean;
 };
 
 export function canonicalIdent(raw: string): string {
@@ -350,6 +352,13 @@ function historyDate(href: string): string | null {
   return `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}`;
 }
 
+/** Filed departure instant from a FlightAware history URL (…/20260905/1235Z/…). */
+function filedDeparture(href: string): number | null {
+  const m = href.match(/\/history\/(\d{4})(\d{2})(\d{2})\/(\d{2})(\d{2})Z/);
+  if (!m) return null;
+  return Date.UTC(+m[1], +m[2] - 1, +m[3], +m[4], +m[5]);
+}
+
 export function parseFaClock(raw: string): ParsedClock | null {
   const estimated = /_/.test(raw) || raw.includes("([?]");
   const cleaned = stripMd(raw).replace(/\(\[.*?\]\([^)]*\)\)/g, "").trim();
@@ -471,7 +480,7 @@ function pickClock(
   return depart ?? arrive;
 }
 
-function parseTableSection(block: string, title: string): RawOps[] {
+function parseTableSection(block: string, title: string, now: Date): RawOps[] {
   const section = sectionOf(title);
   if (!section) return [];
   const out: RawOps[] = [];
@@ -495,6 +504,15 @@ function parseTableSection(block: string, title: string): RawOps[] {
     const clock = pickClock(section.direction, depart, arrive);
     if (!clock) continue;
     const dateLocal = lipbDate(historyDate(identCell.href), clock, section.direction);
+    // A firm (non-italic) origin time on an inbound row means it has taken off.
+    const filed = filedDeparture(identCell.href);
+    const airborne =
+      section.kind === "enroute" &&
+      depart != null &&
+      !depart.estimated &&
+      !depart.weekday &&
+      filed != null &&
+      filed <= now.getTime();
     out.push({
       ident: identCell.ident,
       display: displayIdent(identCell.ident),
@@ -505,6 +523,7 @@ function parseTableSection(block: string, title: string): RawOps[] {
       estimated: clock.estimated,
       aircraft,
       section: section.kind,
+      airborne,
     });
   }
   return out;
@@ -524,7 +543,7 @@ export function parseFlightAwareMarkdown(
     const title = markers[i][1] ?? "";
     const start = markers[i].index ?? 0;
     const end = markers[i + 1]?.index ?? markdown.length;
-    raw.push(...parseTableSection(markdown.slice(start, end), title));
+    raw.push(...parseTableSection(markdown.slice(start, end), title, now));
   }
   const seen = new Map<string, RawOps>();
   const rank = (row: RawOps) => {
@@ -556,12 +575,16 @@ export function parseFlightAwareMarkdown(
         aircraft: row.aircraft || undefined,
         source: "ops" as const,
         status: statusFor(row.section, row.estimated, row.dateLocal, now),
+        ...(row.section === "arrival" || row.section === "departure"
+          ? { completed: true }
+          : {}),
+        ...(row.airborne ? { airborne: true } : {}),
       } satisfies Movement;
     })
     .sort((a, b) => a.at.getTime() - b.at.getTime());
 }
 
-function sameAirport(a: string, b: string): boolean {
+export function sameAirport(a: string, b: string): boolean {
   const x = a.toUpperCase();
   const y = b.toUpperCase();
   if (x === y) return true;
@@ -593,7 +616,11 @@ export function mergeMovements(
       id: sched.id,
       flightNumber: opsM.flightNumber || sched.flightNumber,
       otherAirport: opsM.otherAirport || sched.otherAirport,
-      otherCity: opsM.otherCity || sched.otherCity,
+      // FlightAware names the airport ("Kastrup"); keep the timetable's city
+      // unless the flight really goes somewhere else.
+      otherCity: sameAirport(opsM.otherAirport, sched.otherAirport)
+        ? sched.otherCity || opsM.otherCity
+        : opsM.otherCity || sched.otherCity,
       at: opsM.at,
       scheduledAt: sched.scheduledAt ?? sched.at,
       source: "ops",
@@ -603,28 +630,45 @@ export function mergeMovements(
     else merged.push(next);
   };
 
-  for (const opsM of ops) {
-    const identMatch = merged.find(
-      (t) =>
-        !used.has(t.id) &&
-        t.dateLocal === opsM.dateLocal &&
-        t.direction === opsM.direction &&
-        canonicalIdent(t.flightNumber) === canonicalIdent(opsM.flightNumber) &&
-        Math.abs(t.at.getTime() - opsM.at.getTime()) < MATCH_MS,
-    );
-    if (identMatch) {
-      take(opsM, identMatch);
-      continue;
+  const nearest = (
+    opsM: Movement,
+    limitMs: number,
+    same: (t: Movement) => boolean,
+  ): Movement | undefined => {
+    let best: Movement | undefined;
+    let bestGap = limitMs;
+    for (const t of merged) {
+      if (used.has(t.id) || t.source === "ops") continue;
+      if (t.dateLocal !== opsM.dateLocal || t.direction !== opsM.direction) continue;
+      const gap = Math.abs(t.at.getTime() - opsM.at.getTime());
+      if (gap < bestGap && same(t)) {
+        best = t;
+        bestGap = gap;
+      }
     }
-    const airportMatch = merged.find(
-      (t) =>
-        !used.has(t.id) &&
-        t.dateLocal === opsM.dateLocal &&
-        t.direction === opsM.direction &&
-        sameAirport(t.otherAirport, opsM.otherAirport) &&
-        Math.abs(t.at.getTime() - opsM.at.getTime()) < AIRPORT_MATCH_MS,
+    return best;
+  };
+
+  // Flight numbers first for every row, so a looser airport match can never
+  // claim a slot that belongs to a delayed flight with the right number.
+  const unmatched: Movement[] = [];
+  for (const opsM of ops) {
+    const ident = canonicalIdent(opsM.flightNumber);
+    const match = nearest(
+      opsM,
+      MATCH_MS,
+      (t) => canonicalIdent(t.flightNumber) === ident,
     );
-    take(opsM, airportMatch);
+    if (match) take(opsM, match);
+    else unmatched.push(opsM);
+  }
+  for (const opsM of unmatched) {
+    take(
+      opsM,
+      nearest(opsM, AIRPORT_MATCH_MS, (t) =>
+        sameAirport(t.otherAirport, opsM.otherAirport),
+      ),
+    );
   }
 
   return merged.sort((a, b) => a.at.getTime() - b.at.getTime());

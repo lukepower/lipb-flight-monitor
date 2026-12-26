@@ -124,7 +124,7 @@ describe("calendar month helpers", () => {
   it("clamps browse months to retention", () => {
     expect(parseBrowseMonth("2026-09", FIXED_NOW)).toBe("2026-09");
     expect(parseBrowseMonth("2026-10", FIXED_NOW)).toBeNull();
-    expect(parseBrowseMonth("2025-01", FIXED_NOW)).toBeNull();
+    expect(parseBrowseMonth("2024-08", FIXED_NOW)).toBeNull();
     expect(parseBrowseMonth("2026-03", FIXED_NOW)).toBe("2026-03");
   });
 });
@@ -164,6 +164,13 @@ describe("preferMovement", () => {
     expect(preferMovement(base, earlier).at).toBe(base.at);
   });
 
+  it("keeps the planned time when a later row lacks it", () => {
+    const scheduledAt = fromZonedLocal("2026-09-05", "09:55").toISOString();
+    const later = { ...base, at: fromZonedLocal("2026-09-05", "10:05").toISOString() };
+    expect(preferMovement({ ...base, scheduledAt }, later)).toEqual({ ...later, scheduledAt });
+    expect(preferMovement({ ...base, scheduledAt: "garbage" }, later)).not.toHaveProperty("scheduledAt");
+  });
+
   it("strips unknown fields via sanitize", () => {
     const dirty = {
       ...base,
@@ -176,7 +183,7 @@ describe("preferMovement", () => {
     expect(clean).not.toHaveProperty("evil");
     expect(clean).not.toHaveProperty("status");
     expect(clean).not.toHaveProperty("source");
-    expect(clean).not.toHaveProperty("scheduledAt");
+    expect(clean.scheduledAt).toBe(dirty.scheduledAt);
     expect(clean.flightNumber).toBe("BQ1906");
   });
 });
@@ -318,7 +325,10 @@ describe("upsert / load / prune", () => {
       "IAM9001",
     ]);
     expect(day!.movements[0]).not.toHaveProperty("status");
-    expect(day!.movements[0]).not.toHaveProperty("scheduledAt");
+    expect(day!.movements[0].scheduledAt).toBe(
+      fromZonedLocal("2026-09-05", "09:55").toISOString(),
+    );
+    expect(day!.movements[1]).not.toHaveProperty("scheduledAt");
   });
 
   it("rejects oversized day writes without clobbering a good file", async () => {
@@ -580,12 +590,12 @@ describe("authorizeCron", () => {
 });
 
 describe("serialize round-trip", () => {
-  it("round-trips allowlisted fields without status or schedule", () => {
+  it("round-trips allowlisted fields with the planned time but no status", () => {
     const m = opsMove("BQ1906", "departure", "2026-09-05", "10:00", "departed");
     m.scheduledAt = fromZonedLocal("2026-09-05", "09:55");
     const serialized = serializeAsFlown(m);
     expect(serialized).not.toHaveProperty("status");
-    expect(serialized).not.toHaveProperty("scheduledAt");
+    expect(serialized.scheduledAt).toBe(m.scheduledAt.toISOString());
     expect(serialized).not.toHaveProperty("source");
     const back = deserializeAsFlown(serialized);
     expect(back.flightNumber).toBe("BQ1906");

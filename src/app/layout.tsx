@@ -22,7 +22,7 @@ const instrument = Instrument_Serif({
 export const metadata: Metadata = {
   title: "LIPB VFR windows · Bolzano / Bozen",
   description:
-    "Hangar board for Bolzano (LIPB): scheduled IFR holes, Valle Adige sector, decoded METAR/TAF, and a subscribeable VFR calendar.",
+    "Hangar board for Bolzano (LIPB): gaps in scheduled IFR traffic, Valle Adige sector, decoded METAR/TAF, and a subscribeable VFR calendar.",
 };
 
 export default function RootLayout({

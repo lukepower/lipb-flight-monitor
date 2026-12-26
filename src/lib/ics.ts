@@ -1,3 +1,4 @@
+import type { QuietRecord } from "@/lib/forecast";
 import { LIPB } from "@/lib/constants";
 import { formatLocalHm, formatLocalLong } from "@/lib/time";
 import type { Movement, OccupiedBlock, VfrWindow } from "@/lib/occupancy";
@@ -30,7 +31,32 @@ export type WindowEvent = {
   window: VfrWindow;
   weatherNote?: string;
   quality?: WeatherQuality;
+  limitedBy?: { start: string | null; end: string | null };
+  quiet?: QuietRecord | null;
 };
+
+/** Extra minutes that hold only if the neighbouring flights keep to prediction. */
+function softNote(
+  window: VfrWindow,
+  limitedBy: WindowEvent["limitedBy"],
+): string {
+  const { soft } = window;
+  if (!soft) return "";
+  const parts: string[] = [];
+  if (soft.start < window.start) {
+    parts.push(
+      `from ${formatLocalHm(soft.start)}${limitedBy?.start ? ` (${limitedBy.start})` : ""}`,
+    );
+  }
+  if (soft.end > window.end) {
+    parts.push(
+      `until ${formatLocalHm(soft.end)}${limitedBy?.end ? ` (${limitedBy.end})` : ""}`,
+    );
+  }
+  return parts.length > 0
+    ? `Possibly longer if traffic runs as predicted: ${parts.join(", ")}.`
+    : "";
+}
 
 export function vfrWindowsIcs(
   events: WindowEvent[],
@@ -45,12 +71,16 @@ export function vfrWindowsIcs(
     "X-WR-CALNAME:LIPB VFR windows",
     "X-WR-TIMEZONE:Europe/Rome",
   ];
-  for (const { window, weatherNote, quality } of events) {
-    const title = `VFR hole ${formatLocalHm(window.start)}–${formatLocalHm(window.end)} LT (${window.durationMin} min)`;
+  for (const { window, weatherNote, quality, limitedBy, quiet } of events) {
+    const title = `VFR gap ${formatLocalHm(window.start)}–${formatLocalHm(window.end)} LT (${window.durationMin} min)`;
     const desc = [
       `Times in this title are Bolzano local (Europe/Rome). Calendar DTSTART/DTEND are UTC.`,
       `Traffic-free VFR window at ${LIPB.nameEn} / ${LIPB.nameDe} (${LIPB.icao}).`,
-      "Runway and Valle Adige free of plotted IFR.",
+      "Clear of scheduled IFR across its usual range of delays.",
+      softNote(window, limitedBy),
+      quiet
+        ? `No unscheduled IFR at this time on ${quiet.quietDays} of the last ${quiet.days} days.`
+        : "",
       weatherNote ? `Weather: ${weatherNote}` : "Weather: no TAF/model for this slot.",
       quality && quality !== "unknown" ? `Weather quality: ${quality}` : "",
       "Planning aid only — confirm with Bolzano AFIU 120.600, AIP and NOTAM.",

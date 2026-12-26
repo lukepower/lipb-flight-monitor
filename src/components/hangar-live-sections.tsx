@@ -1,33 +1,28 @@
 "use client";
 
+import type { ComponentProps, ReactNode } from "react";
 import { DataSourceStatus } from "@/components/data-source-status";
-import { DayPanel } from "@/components/day-board";
+import { DayView } from "@/components/day-view";
 import { LiveTraffic } from "@/components/live-traffic";
 import { useLiveTracks } from "@/components/use-live-tracks";
-import type { DayBoard } from "@/lib/board";
-import type { HoleThreshold } from "@/lib/constants";
 
-/** One ADS-B poll shared by today's movements list and the ATZ map. */
+/** One ADS-B poll shared by today's flight list and the ATZ map. */
 export function HangarLiveSections({
-  day,
-  minMinutes,
   opsError,
-}: {
-  day: DayBoard;
-  minMinutes?: HoleThreshold;
+  children,
+  ...view
+}: Omit<ComponentProps<typeof DayView>, "tracks"> & {
   /** FlightAware down — passed from the server page as a prop. */
   opsError?: string | null;
+  /** Live-board status line. */
+  children?: ReactNode;
 }) {
   const live = useLiveTracks();
   return (
     <>
+      <DayView {...view} tracks={live.tracks} />
       <DataSourceStatus opsError={opsError} liveError={live.error} />
-      <DayPanel
-        day={day}
-        minMinutes={minMinutes}
-        atzTracks={live.tracks}
-        filterPastHoles
-      />
+      {children}
       <LiveTraffic live={live} />
     </>
   );

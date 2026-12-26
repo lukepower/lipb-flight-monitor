@@ -3,8 +3,11 @@ import {
   mergeOccupied,
   runwayWindows,
   securityCongestion,
+  softHolesForDay,
   vfrWindowsForDay,
   type Movement,
+  type MovementForecast,
+  type MovementTracking,
   type OccupiedBlock,
   type VfrWindow,
 } from "@/lib/occupancy";
@@ -14,6 +17,14 @@ import {
   summarizeExtraHistory,
   type ExtraTrafficSummary,
 } from "@/lib/history";
+import {
+  DEFAULT_STATS,
+  quietRecord,
+  withForecasts,
+  type ForecastStats,
+  type QuietRecord,
+} from "@/lib/forecast";
+import { loadForecastStats } from "@/lib/forecast-archive";
 import { eachDate, movementsOnDate, schedule } from "@/lib/schedule";
 import {
   addLocalDays,
@@ -21,6 +32,8 @@ import {
   formatLocalHm,
   formatLocalLong,
   fromZonedLocal,
+  localMinutes,
+  minutesBetween,
   todayLocalDate,
 } from "@/lib/time";
 import {
@@ -57,6 +70,8 @@ import {
   type TafBundle,
   type WeatherQuality,
 } from "@/lib/weather";
+import { trackMovements } from "@/lib/tracking";
+import type { LaterWeather } from "@/lib/weather-summary";
 import { fetchWebcams, type WebcamBundle } from "@/lib/webcams";
 import { fetchWaveRisk, type WaveRiskBundle } from "@/lib/wave-risk";
 import {
@@ -88,6 +103,15 @@ export type SerializedMovement = {
   source?: Movement["source"];
   status?: Movement["status"];
   scheduledHm?: string;
+  /** Usual range around `atHm`; absent once the time is known. */
+  earliestHm?: string;
+  latestHm?: string;
+  earliestIso?: string;
+  latestIso?: string;
+  basis?: MovementForecast["basis"];
+  basisText?: string;
+  completed?: boolean;
+  tracking?: MovementTracking;
 };
 
 export type SerializedInterval = {
@@ -110,6 +134,14 @@ export type WindowView = SerializedInterval & {
   turbulenceLevel: TurbulenceVerdictLevel | null;
   turbulenceCoverage: WindowTurbulenceCoverage;
   turbulenceLabel: string | null;
+  /** Hole at predicted times; wider than start–end when traffic may shift. */
+  soft: SerializedInterval;
+  /** Flight that could cut in just before the start or after the end. */
+  limitedBy: { start: string | null; end: string | null };
+  /** Movement id behind `limitedBy.end`. */
+  endFlightId: string | null;
+  /** Archived days without unscheduled IFR at this time of day. */
+  quiet: QuietRecord | null;
 };
 
 export type DayBoard = {
@@ -134,11 +166,15 @@ export type DayBoard = {
   })[];
   security: (SerializedInterval & { flights: string[] })[];
   windows: WindowView[];
+  /** Holes at predicted times, including those too uncertain to be solid. */
+  softHoles: SerializedInterval[];
 };
 
 function serMovement(m: Movement): SerializedMovement {
   const scheduledHm = m.scheduledAt ? formatLocalHm(m.scheduledAt) : undefined;
   const atHm = formatLocalHm(m.at);
+  const f = m.forecast;
+  const ranged = f && f.latest > f.earliest ? f : undefined;
   return {
     id: m.id,
     flightNumber: m.flightNumber,
@@ -153,6 +189,14 @@ function serMovement(m: Movement): SerializedMovement {
     aircraft: m.aircraft,
     source: m.source,
     status: m.status,
+    completed: m.completed,
+    tracking: m.tracking,
+    earliestHm: ranged && formatLocalHm(ranged.earliest),
+    latestHm: ranged && formatLocalHm(ranged.latest),
+    earliestIso: ranged?.earliest.toISOString(),
+    latestIso: ranged?.latest.toISOString(),
+    basis: f?.basis,
+    basisText: f?.basisText,
     scheduledHm: scheduledHm && scheduledHm !== atHm ? scheduledHm : undefined,
   };
 }
@@ -185,6 +229,7 @@ function serWindow(
   crest: { strong: boolean; hourIso: string | null } | null = null,
   timeline: VerdictTimelineSlot[] = [],
   now: Date = new Date(),
+  stats: ForecastStats = DEFAULT_STATS,
 ): WindowView {
   const wx = weatherForWindow(window.start, window.end, taf, model.hours);
   const mid = new Date((window.start.getTime() + window.end.getTime()) / 2);
@@ -219,7 +264,22 @@ function serWindow(
     turbulenceLevel: turb.level,
     turbulenceCoverage: turb.coverage,
     turbulenceLabel: turb.label,
+    soft: serInterval(window.soft ?? window),
+    limitedBy: {
+      start: limitLabel(window.limitedBy?.start),
+      end: limitLabel(window.limitedBy?.end),
+    },
+    endFlightId: window.limitedBy?.end?.id ?? null,
+    quiet: quietRecord(
+      localMinutes(foldStart),
+      localMinutes(window.end),
+      stats,
+    ),
   };
+}
+
+function limitLabel(m: Movement | undefined): string | null {
+  return m ? `${m.flightNumber} ${m.otherCity}` : null;
 }
 
 export function buildDayBoard(
@@ -230,12 +290,21 @@ export function buildDayBoard(
   crest: { strong: boolean; hourIso: string | null } | null = null,
   turbulenceTimeline: VerdictTimelineSlot[] = [],
   now: Date = new Date(),
+  opsFresh = false,
+  stats: ForecastStats = DEFAULT_STATS,
 ): DayBoard {
   const forecast = asModelForecast(model);
-  const movements = mergeMovements(
-    movementsOnDate(dateLocal),
-    ops.filter((m) => m.dateLocal === dateLocal),
-  );
+  const movements = trackMovements(
+    withForecasts(
+      mergeMovements(
+        movementsOnDate(dateLocal),
+        ops.filter((m) => m.dateLocal === dateLocal),
+      ),
+      stats,
+    ),
+    { now, opsFresh },
+  ).sort((a, b) => a.at.getTime() - b.at.getTime());
+  const counted = movements.filter((m) => m.tracking !== "no-record");
   const day = daylightForDate(dateLocal);
   const windows = vfrWindowsForDay(dateLocal, movements, HOLE_FLOOR);
   return {
@@ -250,23 +319,31 @@ export function buildDayBoard(
       vfrEndIso: day.vfrEnd.toISOString(),
     },
     movements: movements.map(serMovement),
-    atz: mergeOccupied(movements, "atz").map(serBlock),
-    sector: mergeOccupied(movements, "sector").map(serBlock),
-    runway: runwayWindows(movements).map((w) => ({
+    atz: mergeOccupied(counted, "atz").map(serBlock),
+    sector: mergeOccupied(counted, "sector").map(serBlock),
+    runway: runwayWindows(counted).map((w) => ({
       ...serInterval(w),
       direction: w.direction,
       flight: w.movement.flightNumber,
       eventIso: w.event.toISOString(),
       eventHm: formatLocalHm(w.event),
     })),
-    security: securityCongestion(movements).map((block) => ({
+    security: securityCongestion(counted).map((block) => ({
       ...serInterval(block),
       flights: block.movements.map((m) => m.flightNumber),
     })),
     windows: windows.map((w) =>
-      serWindow(w, taf, forecast, crest, turbulenceTimeline, now),
+      serWindow(w, taf, forecast, crest, turbulenceTimeline, now, stats),
     ),
+    softHoles: softHolesForDay(dateLocal, movements)
+      .filter((h) => minutesBetween(h.start, h.end) >= HOLE_FLOOR)
+      .map(serInterval),
   };
+}
+
+/** The live board answered and is current, so a missing flight means something. */
+export function isOpsFresh(ops: OpsBundle): boolean {
+  return ops.source === "flightaware" && !ops.stale && !ops.error;
 }
 
 export async function loadWeather() {
@@ -278,11 +355,27 @@ export async function loadWeather() {
   return { metar, taf, model };
 }
 
+/** Worst forecast across the daylight that is still ahead. */
+export function daylightWeather(
+  dateLocal: string,
+  taf: TafBundle,
+  model: ModelHour[] | ModelForecast,
+  now: Date,
+): LaterWeather | null {
+  const day = daylightForDate(dateLocal);
+  const start = now > day.vfrStart ? now : day.vfrStart;
+  if (start >= day.vfrEnd) return null;
+  return weatherForWindow(start, day.vfrEnd, taf, asModelForecast(model).hours);
+}
+
 export async function loadHangar(now = new Date()): Promise<{
   today: DayBoard;
   tomorrow: DayBoard;
   metar: MetarBundle;
   taf: TafBundle;
+  /** Worst weather in today's remaining daylight; null after dark. */
+  todayLater: LaterWeather | null;
+  tomorrowLater: LaterWeather | null;
   ops: OpsBundle;
   waveRisk: WaveRiskBundle;
   tomorrowWaveRisk: WaveRiskBundle;
@@ -294,11 +387,13 @@ export async function loadHangar(now = new Date()): Promise<{
   const tomorrow = addLocalDays(today, 1);
   const tomorrowNoon = fromZonedLocal(tomorrow, "12:00");
   const alpineWind = await fetchAlpineWind(now);
-  const [{ metar, taf, model }, ops, waveRisk, advisories] = await Promise.all([
+  const [{ metar, taf, model }, ops, waveRisk, advisories, stats] =
+    await Promise.all([
     loadWeather(),
     fetchLiveOps(now),
     fetchWaveRisk(now, { alpine: alpineWind }),
     fetchAdvisories(now),
+    loadForecastStats(now),
   ]);
   const [tomorrowWaveRisk, turbulenceVerdict, tomorrowTurbulenceVerdict] =
     await Promise.all([
@@ -346,6 +441,8 @@ export async function loadHangar(now = new Date()): Promise<{
       todayCrest,
       turbulenceVerdict.timeline,
       now,
+      isOpsFresh(ops),
+      stats,
     ),
     tomorrow: buildDayBoard(
       tomorrow,
@@ -355,9 +452,13 @@ export async function loadHangar(now = new Date()): Promise<{
       tomorrowCrest,
       tomorrowTurbulenceVerdict.timeline,
       now,
+      isOpsFresh(ops),
+      stats,
     ),
     metar,
     taf,
+    todayLater: daylightWeather(today, taf, model, now),
+    tomorrowLater: daylightWeather(tomorrow, taf, model, now),
     ops,
     waveRisk,
     tomorrowWaveRisk,
@@ -446,10 +547,11 @@ export async function loadWeek(now = new Date()) {
   const start = todayLocalDate(now);
   const dates = Array.from({ length: 7 }, (_, i) => addLocalDays(start, i));
   const alpineWind = await fetchAlpineWind(now);
-  const [{ taf, model }, ops, advisories] = await Promise.all([
+  const [{ taf, model }, ops, advisories, stats] = await Promise.all([
     loadWeather(),
     fetchLiveOps(now),
     fetchAdvisories(now),
+    loadForecastStats(now),
   ]);
 
   const [foehnForecast, column] = await Promise.all([
@@ -499,6 +601,8 @@ export async function loadWeek(now = new Date()) {
       null,
       dayVerdicts[i]?.timeline ?? [],
       now,
+      isOpsFresh(ops),
+      stats,
     ),
   );
 
@@ -551,7 +655,7 @@ export async function loadWeek(now = new Date()) {
 
 export function movementsFromDays(days: DayBoard[]): Movement[] {
   return days.flatMap((day) =>
-    day.movements.map((m) => ({
+    day.movements.filter((m) => m.tracking !== "no-record").map((m) => ({
       id: m.id,
       flightNumber: m.flightNumber,
       direction: m.direction,
@@ -611,7 +715,10 @@ export function calendarWindows(days: DayBoard[]) {
         dateLocal: w.dateLocal,
         durationMin: w.durationMin,
         nearbyMovements: w.nearbyMovements,
+        soft: { start: new Date(w.soft.startIso), end: new Date(w.soft.endIso) },
       },
+      limitedBy: w.limitedBy,
+      quiet: w.quiet,
       weatherNote:
         w.weatherSummary && w.weatherSource !== "none"
           ? `${w.weatherSource === "model" ? "Model (not TAF): " : "TAF: "}${w.weatherSummary}`

@@ -20,7 +20,7 @@ export function WeekOverview({ days }: { days: WeekDayOverview[] }) {
             <tr>
               <th className="pb-2 pr-3 font-medium">Day</th>
               <th className="pb-2 pr-3 font-medium">Daylight</th>
-              <th className="pb-2 pr-3 font-medium">Holes</th>
+              <th className="pb-2 pr-3 font-medium">Gaps</th>
               <th className="pb-2 pr-3 font-medium">Longest</th>
               <th className="pb-2 pr-3 font-medium">Model wx</th>
               <th className="pb-2 font-medium">Turbulence / Föhn</th>
@@ -51,7 +51,7 @@ export function WeekOverview({ days }: { days: WeekDayOverview[] }) {
                 <td className="py-2.5 pr-3 font-mono text-xs">{d.daylightHm}</td>
                 <td className="py-2.5 pr-3 font-mono text-xs">
                   {d.holesRemaining != null
-                    ? `${d.holeCount} holes · ${d.holesRemaining} remaining`
+                    ? `${d.holeCount} gaps · ${d.holesRemaining} remaining`
                     : d.holeCount}
                 </td>
                 <td className="py-2.5 pr-3 font-mono">
@@ -93,8 +93,8 @@ export function WeekOverview({ days }: { days: WeekDayOverview[] }) {
               <p className="mt-0.5 font-mono text-[11px] text-[#d7d2c4]/60">
                 {d.daylightHm} ·{" "}
                 {d.holesRemaining != null
-                  ? `${d.holeCount} holes · ${d.holesRemaining} remaining`
-                  : `${d.holeCount} holes`}{" "}
+                  ? `${d.holeCount} gaps · ${d.holesRemaining} remaining`
+                  : `${d.holeCount} gaps`}{" "}
                 · longest {d.longestHoleMin || "—"} min
               </p>
               <p className="mt-1 text-xs text-[#d7d2c4]/75">

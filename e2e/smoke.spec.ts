@@ -93,7 +93,7 @@ test("hangar pages load and the header navigates between them", async ({
   await expect(page.getByText("Download official PDF")).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Sections" }),
-  ).not.toContainText("Min hole");
+  ).not.toContainText("Min gap");
 
   await Promise.all([
     page.waitForURL(/date=\d{4}-\d{2}-\d{2}/, { timeout: 15_000 }),
@@ -110,7 +110,7 @@ test("hangar pages load and the header navigates between them", async ({
   await expect(page.getByText("Nothing archived yet.")).toBeVisible();
   await expect(
     page.getByRole("navigation", { name: "Sections" }),
-  ).not.toContainText("Min hole");
+  ).not.toContainText("Min gap");
 
   await Promise.all([
     page.waitForURL(/date=\d{4}-\d{2}-\d{2}/, { timeout: 15_000 }),
@@ -150,6 +150,12 @@ test("mobile header density, active tab, and no horizontal overflow", async ({
   const headerBox = await header.boundingBox();
   expect(headerBox).toBeTruthy();
   expect(headerBox!.height).toBeLessThan(260);
+  await expect(page.getByRole("region", { name: "Decision" })).toBeVisible();
+  // The timeline is hidden after dark, so check it on Tomorrow.
+  await openRoute(page, "/tomorrow");
+  const timeline = page.getByTestId("day-timeline");
+  await expect(timeline).toBeVisible();
+  expect((await timeline.boundingBox())!.y).toBeLessThan(844);
 
   await page.goto("/timetable", { waitUntil: "commit", timeout: 20_000 });
   const nav = page.getByRole("navigation", { name: "Sections" });

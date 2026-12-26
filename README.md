@@ -2,7 +2,7 @@
 
 A hangar board for **Bolzano / Bozen (LIPB)** so VFR pilots can see when the ATZ and the Valle Adige sector are free between IFR movements.
 
-It merges the airport day-by-day programmazione (SkyAlps scheduled + ferries/charters) with the live FlightAware arrivals/departures board, draws the resulting holes on a timeline, overlays decoded METAR/TAF, and publishes subscribeable calendars. Shared club use — no accounts, no database.
+It merges the airport day-by-day programmazione (SkyAlps scheduled + ferries/charters) with the live FlightAware arrivals/departures board, draws the gaps on a timeline, overlays decoded METAR/TAF, and publishes subscribeable calendars. Shared club use — no accounts, no database.
 
 Planning aid only. Confirm with Bolzano AFIU **120.600**, AIP and NOTAM. Night VFR is not allowed at LIPB.
 
@@ -14,47 +14,50 @@ At LIPB, VFR is not allowed in the ATZ while an IFR arrival or departure is in p
 
 | Page | What it shows |
 | --- | --- |
-| **Today** (`/`) | Decoded METAR (plus Brenner ΔQNH LOWI−LIPB) + TAF, regional mountain-wave / shear strip, programmazione + live IFR, runway timeline, green VFR holes. Click a hole for a model Skew-T sounding |
-| **Tomorrow** (`/tomorrow`) | Dedicated tomorrow planning view with midday mountain-wave / shear forecast and interval-aware TAF/model hole evaluation |
-| **Week** (`/week`) | Same day boards for the next seven days. TAF while it is still valid; Open-Meteo (labelled as a model) after that. Hole soundings from the same model |
+| **Today** (`/`) | Decision card ("No known traffic until 11:26"), timeline from now to dusk, weather in three lines (full METAR, TAF and turbulence on demand), and one list of flights and gaps. Click a gap for a model Skew-T sounding |
+| **Tomorrow** (`/tomorrow`) | The same layout for all of tomorrow's daylight, with midday mountain-wave / shear forecast and TAF/model weather per gap |
+| **Week** (`/week`) | Timeline and gaps for the next seven days. TAF while it is still valid; Open-Meteo (labelled as a model) after that |
 | **Sky** (`/sky`) | METAR, regional mountain-wave / shear map, alpine Föhn wind + Brenner ΔQNH gradient, MeteoAM SWLL + Italy GAFOR, SIGMET/AIRMET, AT GAFOR route geometry, animated RainViewer radar + EUMETView satellite, webcams |
-| **History** (`/history`) | Calendar of as-flown FlightAware arrivals and departures (no timetable merge, no hole timeline) |
+| **History** (`/history`) | Calendar of as-flown FlightAware arrivals and departures (no timetable merge, no gap timeline) |
 | **Season** (`/season`) | Weekday × hour heatmap of traffic-free daylight from the imported day-by-day programmazione, plus historical unscheduled (“extra”) IFR telemetry from the history archive |
 | **Timetable** (`/timetable`) | Official published SkyAlps monthly PDF schedule (commercial legs only; downloadable PDF) |
 
 Also:
 
-- **Min hole** (header): 20 / 30 / 45 / 60 / 90 minutes. Default **45**. Saved in the browser (`lipb-vfr-hole-min`) and overridable with `?min=`.
+- **Min gap** (header): 20 / 30 / 45 / 60 / 90 minutes. Default **45**. Saved in the browser (`lipb-vfr-hole-min`) and overridable with `?min=`.
 - **Calendars**: [`/api/calendar/vfr-windows.ics`](./src/app/api/calendar/vfr-windows.ics/route.ts) and [`/api/calendar/ifr.ics`](./src/app/api/calendar/ifr.ics/route.ts). The VFR feed respects `?min=`.
 - **Live ATZ strip & movement telemetry**: ADS-B around the valley (adsb.lol, OpenSky fallback), filtered to the ATZ / Valle Adige box and ≤ FL160, with live altitude/groundspeed badges cross-linked onto matching IFR rows. The home page shows a realistic SVG map of the Valle Adige corridor (OSM-derived roads, Adige, urban footprints, LIPB runway/apron, ATZ ring) with airborne and on-ground tracks plotted; a compact list remains underneath. Geometry is sourced from [`data/lipb-valley-map.json`](./data/lipb-valley-map.json) and served at runtime from [`public/lipb-valley-map.json`](./public/lipb-valley-map.json) so it is not bundled into client JS (© OpenStreetMap contributors — simplified extract, not for navigation).
-- **Hole sounding & interval weather**: click a green hole (timeline or list) for a model Skew-T, wind strip, and level table. Weather category and sounding hazards are evaluated across the entire `[start, end)` hole interval (showing `trend X→Y` if category changes across a long window). Gusts are 10 m only; shear / mountain-wave flags are inferred and capped at **≤ 3500 m MSL**.
+- **Gap sounding & interval weather**: click a gap (timeline or list) for a model Skew-T, wind strip, and level table. Weather category and sounding hazards are evaluated across the entire `[start, end)` gap (showing `trend X→Y` if category changes across a long window). Gusts are 10 m only; shear / mountain-wave flags are inferred and capped at **≤ 3500 m MSL**.
 - **Mountain-wave / shear & Brenner ΔQNH**: Dense Open-Meteo Tyrol grid (~80–100 km around LIPB) plus a coarse Alps-wide map grid, alpine crest winds (SIAG / GeoSphere / Meteotrentino / MeteoSwiss), and the LOWI−LIPB `ΔQNH` gradient. Hangar strip uses the local grid only; Sky shows the Alps map with geographic underlay. High-terrain thin columns are marked insufficient (not “quiet”). Inferred proxies only — not observed turbulence and not a CAT product.
 - **Architectural & operational improvements**: see [`docs/IMPROVEMENTS.md`](docs/IMPROVEMENTS.md) for details on interval-aware weather evaluation, Brenner Föhn ΔQNH, LCL cloud-base estimation, shared single-flight TTL caching, stale-fallback resilience, and unattended hangar display auto-refresh.
 
 ### Timeline
 
-The graph is a runway picture, not an “ATZ closed” banner.
+Today starts 20 minutes before now; other days show all their daylight.
 
 | Track | Meaning |
 | --- | --- |
-| **Hole** | Green VFR window (civil daylight ∩ airport hours, minus busy ATZ + sector) |
-| **ARR** | 15-minute approach ending in a stronger landing bar |
-| **DEP** | 5-minute taxi, takeoff tick, then **3 minutes** still occupied |
+| **Gap**, solid | No known traffic, even if scheduled flights run as early or late as they usually do |
+| **Gap**, hatched | No known traffic only if flights keep to the forecast |
+| **Gap**, dashed | Clear, but shorter than the chosen minimum |
+| **ARR** / **DEP** | Predicted time (mark) and usual range (bar). An amber bar marks flights that are late or unconfirmed |
 | **Sec** | Passenger security queue **STD−40 to STD−20**, only when **two or more** departures overlap that window |
-| **Valley** | Valle Adige sector (amber) |
+| **Valley** | Traffic in the Valle Adige sector |
 
-VFR hole math still uses the AIP-style occupancy buffers below. The board says **runway busy**, not ATZ closed.
+"No known traffic" never means free: about 11 charter and private flights a day are on no timetable. Each gap shows on how many archived days that time had none.
 
 ### Movement pills
 
 - **LIVE** — the aircraft is enroute or taxiing **today** (Bolzano date). Next-day rows from FlightAware’s “En Route / Scheduled” table do not get this badge.
 - **extra** — IFR that is not a scheduled commercial leg (ferry, charter, bizjet, state). Hover: *Not on the SkyAlps timetable — added from the airport board.*
 - **ARR** / **DEP** — rose for arrivals, sky blue for departures.
-- **sched HH:MM** — published programmazione time when live ops time differs.
+- **late** — past its usual delay and not seen on the live board. It may move at any moment, so it blocks gaps from now on, until 3 hours after its predicted time.
+- **due** — its time has passed but the live board is down, so nobody can tell.
+- **no record** — given up after those 3 hours; possibly cancelled.
 
 ## Occupancy model
 
-All times are Bolzano local. Night VFR is out: holes are clipped to civil daylight **and** airport hours **04:30–22:00**.
+All times are Bolzano local. Night VFR is out: gaps are clipped to civil daylight **and** airport hours **04:30–22:00**.
 
 | Buffer | Window |
 | --- | --- |
@@ -63,7 +66,13 @@ All times are Bolzano local. Night VFR is out: holes are clipped to civil daylig
 | Departure, ATZ | STD − 5 min → STD + 8 min |
 | Departure, Valle Adige sector | STD → STD + 10 min |
 
-A hole is any remaining interval at least as long as the chosen minimum (server computes from a 20-minute floor; the client filters). Constants live in [`src/lib/constants.ts`](src/lib/constants.ts); the invert logic is in [`src/lib/occupancy.ts`](src/lib/occupancy.ts).
+The buffers apply across each flight's usual range, so a gap only counts if it survives normal delays. It must be at least as long as the chosen minimum (server computes from a 20-minute floor; the client filters). Constants live in [`src/lib/constants.ts`](src/lib/constants.ts); the invert logic is in [`src/lib/occupancy.ts`](src/lib/occupancy.ts).
+
+## Predicted times
+
+[`src/lib/forecast.ts`](src/lib/forecast.ts) uses the best evidence available: actual time, live-board estimate, outbound departure plus the usual round trip, then schedule plus the usual delay. Delays are learned from the last 60 archived days and fall back to fixed defaults when there are too few. The range covers the 10th to 80th percentile, which held about two thirds of flights in a replay of 82 days. Live-board ranges are provisional until the forecast log has enough data.
+
+Replay an archive folder with [`scripts/backtest-forecast.ts`](scripts/backtest-forecast.ts).
 
 ## Data sources and APIs
 
@@ -90,7 +99,7 @@ Local/static inputs plus the **external HTTP APIs this board actually calls** (s
 | **aviationweather.gov** | `/api/data/isigmet` | International SIGMETs filtered to Alpine FIRs (LIMM, LOVV, …) | [`sigmet.ts`](src/lib/sigmet.ts) | ~5 min |
 | **[MeteoAM](https://www.meteoam.it/)** CMS | `cm.meteoam.it/…/items` (SWLL / GAFOR / SIGMET / AIRMET channel tokens) | Italy SWLL charts, zone GAFOR (FBIY61), SIGMET/AIRMET text + area images | [`swll.ts`](src/lib/swll.ts), [`italy-gafor.ts`](src/lib/italy-gafor.ts), [`sigmet.ts`](src/lib/sigmet.ts) | ~5–20 min |
 | **Austro Control** SDI (free) | WFS `GAFOR_ROUTE` (`id_no=50 OR 51`) | Alpine GAFOR route geometry to LIPB (not O/D/M/X colours) | [`gafor-routes.ts`](src/lib/gafor-routes.ts) | ~6 h |
-| **[Open-Meteo](https://open-meteo.com/)** Forecast | `/v1/forecast` at LIPB | Hourly surface wx beyond TAF; pressure-level sounding (T, Td, wind, CAPE) on VFR holes | [`weather.ts`](src/lib/weather.ts), [`sounding.ts`](src/lib/sounding.ts) | ~30 min |
+| **[Open-Meteo](https://open-meteo.com/)** Forecast | `/v1/forecast` at LIPB | Hourly surface wx beyond TAF; pressure-level sounding (T, Td, wind, CAPE) on VFR gaps | [`weather.ts`](src/lib/weather.ts), [`sounding.ts`](src/lib/sounding.ts) | ~30 min |
 | **Open-Meteo** (multi-point) | `/v1/forecast` with comma-separated lat/lon grids | Dual wave grid: dense Tyrol 5×4 (~30 min) + coarse Alps (overlap skipped, ~60 min); ≤ 3500 m MSL | [`wave-risk.ts`](src/lib/wave-risk.ts) | 30–60 min |
 | **SIAG** (Südtirol) | `geoservices.buergernetz.bz.it/services/meteo/v1` | Alpine crest wind / gusts (Föhn check) | [`alpine-wind.ts`](src/lib/alpine-wind.ts) | ~3 min |
 | **GeoSphere Austria** | `dataset.api.hub.geosphere.at/v1/station` | Alpine crest wind (AT stations) | [`alpine-wind.ts`](src/lib/alpine-wind.ts) | ~3 min |
@@ -106,7 +115,7 @@ Local/static inputs plus the **external HTTP APIs this board actually calls** (s
 
 ### How live IFR is merged
 
-Ops time wins when the same ident + direction + date is within 3 hours. Otherwise a same-airport + same-direction match within 90 minutes is accepted (this is how programmazione `BQ1938` vs FlightAware `SWU1938` Preveza still lines up). Unmatched IFR (NetJets, Goldeck, Aliserio, Jetfly, Luxwing, Georgian, state, …) is added as **extra**.
+Ops time wins when the same ident + direction + date is within 8 hours; the nearest one is taken. Otherwise a same-airport + same-direction match within 90 minutes is accepted (this is how programmazione `BQ1938` vs FlightAware `SWU1938` Preveza still lines up). Unmatched IFR (NetJets, Goldeck, Aliserio, Jetfly, Luxwing, Georgian, state, …) is added as **extra**.
 
 Local circuits are dropped: LIPB–LIPB, “Near Bolzano”, `FIAMM*`, `VOLP*`.
 
@@ -129,7 +138,7 @@ Open [http://127.0.0.1:43147](http://127.0.0.1:43147).
 | Script | Purpose |
 | --- | --- |
 | `npm run dev` | Next.js on `0.0.0.0:43147` |
-| `npm test` | Vitest (occupancy, ops parser, holes, weather, wave-risk, time, ADS-B, history, daylight, ICS, schedule) |
+| `npm test` | Vitest (occupancy, ops parser, gaps, forecast, weather, wave-risk, time, ADS-B, history, daylight, ICS, schedule) |
 | `npm run test:e2e` | Playwright Chromium smokes (`/`, `/sky`, `/week`, `/history`, `/season`, `/api/health`) |
 | `npm run typecheck` | `tsc --noEmit` |
 | `npm run build` / `npm start` | Production standalone server, same port |
@@ -161,7 +170,7 @@ curl -X POST "$PUBLIC_URL/api/history/snapshot" \
 ```
 
 - Persists only **arrived / departed** flights for **today** and **yesterday** (Rome). Scheduled and estimated rows are dropped.
-- Each day is one compact JSON list under `HISTORY_DIR` (`YYYY-MM-DD.json`). Unchanged lists are not rewritten. Retention **180 days**.
+- Each day is one compact JSON list under `HISTORY_DIR` (`YYYY-MM-DD.json`). Unchanged lists are not rewritten. Retention **730 days**. Predictions are logged beside it in `forecast-log/` so their accuracy can be measured.
 - Browse at [`/history`](./src/app/history/page.tsx) with a month calendar (`?date=` / `?month=`). Invalid values are rejected (no path traversal).
 - Forward-only from deploy — there is no FlightAware backfill in v1.
 - `CRON_SECRET` must be set on `web` (referenced by `history-cron`). Without it, the snapshot route returns **401**.
