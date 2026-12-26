@@ -18,6 +18,9 @@ export const OCCUPANCY = {
   departureSectorAfterMin: 10,
 } as const;
 
+/** Stop waiting for an unseen flight this long after its last known time. */
+export const OVERDUE_GIVE_UP_MIN = 180;
+
 /** Per-movement runway strip on the hangar graph (not the AIP ATZ buffer). */
 export const RUNWAY = {
   arrivalApproachMin: 15,

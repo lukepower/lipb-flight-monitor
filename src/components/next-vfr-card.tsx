@@ -114,6 +114,9 @@ export function NextVfrCard({
     .sort((a, b) => Date.parse(a.startIso) - Date.parse(b.startIso));
   const next = flyable[0];
   const following = flyable[1];
+  const awaited = day.movements.filter(
+    (m) => m.tracking === "overdue" || m.tracking === "unconfirmed",
+  );
 
   return (
     <div className="rounded-2xl border border-emerald-300/25 bg-emerald-400/10 px-4 py-3">
@@ -138,6 +141,14 @@ export function NextVfrCard({
           {nowMs != null ? " left" : ""} (traffic hole ∩ VFR/MVFR ∩ daylight).
         </p>
       )}
+      {awaited.length > 0 ? (
+        <p className="mt-1.5 text-sm text-amber-100">
+          {awaited.map((m) => `${m.flightNumber} ${m.otherCity}`).join(", ")}{" "}
+          {awaited.some((m) => m.tracking === "overdue")
+            ? "overdue and not seen yet: may move at any time."
+            : "not confirmed: live board unavailable."}
+        </p>
+      ) : null}
       <p className="mt-1 text-xs text-[#d7d2c4]/55">
         {day.movements.length} IFR · {flyable.length} flyable hole
         {flyable.length === 1 ? "" : "s"} ≥ {minMinutes} min · turbulence shown,

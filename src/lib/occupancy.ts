@@ -19,6 +19,21 @@ export type MovementStatus =
   | "arrived"
   | "departed";
 
+/**
+ * Whether an unflown flight has shown up where it should have.
+ * - expected: not seen yet, still inside its usual range
+ * - overdue: past that range with no record on a healthy live board
+ * - unconfirmed: same, but the live board is down or stale so we cannot tell
+ * - no-record: nothing for `OVERDUE_GIVE_UP_MIN`; probably cancelled or missed
+ * - inferred: no record of its own, but its return leg has been seen
+ */
+export type MovementTracking =
+  | "expected"
+  | "overdue"
+  | "unconfirmed"
+  | "no-record"
+  | "inferred";
+
 export type Movement = {
   id: string;
   flightNumber: string;
@@ -33,6 +48,11 @@ export type Movement = {
   source?: MovementSource;
   status?: MovementStatus;
   scheduledAt?: Date;
+  /** Live board lists it as finished, even if the exact time is only estimated. */
+  completed?: boolean;
+  /** Inbound that has left its origin. */
+  airborne?: boolean;
+  tracking?: MovementTracking;
 };
 
 /** Yellow LIVE pill: airborne or taxiing at LIPB today — never a later day's plan. */
@@ -44,7 +64,26 @@ export function isLiveMovement(
   return m.dateLocal === todayLocalDate(now);
 }
 
-type MovementClock = Pick<Movement, "status" | "dateLocal"> & {
+/** Flights the live board shows as finished. */
+export function isFlown(m: Pick<Movement, "status" | "completed">): boolean {
+  return (
+    m.completed === true || m.status === "arrived" || m.status === "departed"
+  );
+}
+
+/** True while a flight may still turn up, so it must not be shown as flown. */
+export function isAwaited(m: Pick<Movement, "tracking">): boolean {
+  return (
+    m.tracking === "expected" ||
+    m.tracking === "overdue" ||
+    m.tracking === "unconfirmed"
+  );
+}
+
+type MovementClock = Pick<
+  Movement,
+  "status" | "dateLocal" | "completed" | "tracking"
+> & {
   at?: Date;
   atIso?: string;
 };
@@ -56,13 +95,16 @@ function movementTimeMs(m: MovementClock): number {
 }
 
 /**
- * Today's list only: STA/STD (or ops clock) already passed, and not still live.
- * Arrived/departed rows stay muted even if the clock is a few minutes off.
+ * Today's list only: flown, or its clock has passed and nobody is waiting for it.
+ * A flight that is due but unseen (`isAwaited`) is never past: a passed STD does
+ * not mean it left. Arrived/departed rows stay muted even if the clock is a few
+ * minutes off.
  */
 export function isPastMovement(m: MovementClock, now = new Date()): boolean {
   if (m.dateLocal !== todayLocalDate(now)) return false;
   if (isLiveMovement(m, now)) return false;
-  if (m.status === "arrived" || m.status === "departed") return true;
+  if (isFlown(m)) return true;
+  if (isAwaited(m)) return false;
   const t = movementTimeMs(m);
   return Number.isFinite(t) && t <= now.getTime();
 }

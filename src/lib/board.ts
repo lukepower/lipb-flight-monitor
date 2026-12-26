@@ -5,6 +5,7 @@ import {
   securityCongestion,
   vfrWindowsForDay,
   type Movement,
+  type MovementTracking,
   type OccupiedBlock,
   type VfrWindow,
 } from "@/lib/occupancy";
@@ -57,6 +58,7 @@ import {
   type TafBundle,
   type WeatherQuality,
 } from "@/lib/weather";
+import { trackMovements } from "@/lib/tracking";
 import { fetchWebcams, type WebcamBundle } from "@/lib/webcams";
 import { fetchWaveRisk, type WaveRiskBundle } from "@/lib/wave-risk";
 import {
@@ -88,6 +90,8 @@ export type SerializedMovement = {
   source?: Movement["source"];
   status?: Movement["status"];
   scheduledHm?: string;
+  completed?: boolean;
+  tracking?: MovementTracking;
 };
 
 export type SerializedInterval = {
@@ -153,6 +157,8 @@ function serMovement(m: Movement): SerializedMovement {
     aircraft: m.aircraft,
     source: m.source,
     status: m.status,
+    completed: m.completed,
+    tracking: m.tracking,
     scheduledHm: scheduledHm && scheduledHm !== atHm ? scheduledHm : undefined,
   };
 }
@@ -230,11 +236,15 @@ export function buildDayBoard(
   crest: { strong: boolean; hourIso: string | null } | null = null,
   turbulenceTimeline: VerdictTimelineSlot[] = [],
   now: Date = new Date(),
+  opsFresh = false,
 ): DayBoard {
   const forecast = asModelForecast(model);
-  const movements = mergeMovements(
-    movementsOnDate(dateLocal),
-    ops.filter((m) => m.dateLocal === dateLocal),
+  const movements = trackMovements(
+    mergeMovements(
+      movementsOnDate(dateLocal),
+      ops.filter((m) => m.dateLocal === dateLocal),
+    ),
+    { now, opsFresh },
   );
   const day = daylightForDate(dateLocal);
   const windows = vfrWindowsForDay(dateLocal, movements, HOLE_FLOOR);
@@ -267,6 +277,11 @@ export function buildDayBoard(
       serWindow(w, taf, forecast, crest, turbulenceTimeline, now),
     ),
   };
+}
+
+/** The live board answered and is current, so a missing flight means something. */
+export function isOpsFresh(ops: OpsBundle): boolean {
+  return ops.source === "flightaware" && !ops.stale && !ops.error;
 }
 
 export async function loadWeather() {
@@ -346,6 +361,7 @@ export async function loadHangar(now = new Date()): Promise<{
       todayCrest,
       turbulenceVerdict.timeline,
       now,
+      isOpsFresh(ops),
     ),
     tomorrow: buildDayBoard(
       tomorrow,
@@ -355,6 +371,7 @@ export async function loadHangar(now = new Date()): Promise<{
       tomorrowCrest,
       tomorrowTurbulenceVerdict.timeline,
       now,
+      isOpsFresh(ops),
     ),
     metar,
     taf,
@@ -499,6 +516,7 @@ export async function loadWeek(now = new Date()) {
       null,
       dayVerdicts[i]?.timeline ?? [],
       now,
+      isOpsFresh(ops),
     ),
   );
 
