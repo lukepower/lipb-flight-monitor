@@ -145,7 +145,7 @@ export function NextVfrCard({
         <p className="mt-1.5 text-sm text-amber-100">
           {awaited.map((m) => `${m.flightNumber} ${m.otherCity}`).join(", ")}{" "}
           {awaited.some((m) => m.tracking === "overdue")
-            ? "overdue and not seen yet: may move at any time."
+            ? "late and not seen yet: may move at any time."
             : "not confirmed: live board unavailable."}
         </p>
       ) : null}

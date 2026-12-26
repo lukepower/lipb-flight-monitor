@@ -369,7 +369,7 @@ export function TrackingBadge({
         className="bg-amber-300 text-[#10211c]"
         title="Past its usual delay and not on the live board. It may still move at any time."
       >
-        overdue
+        late · not seen
       </Badge>
     );
   }

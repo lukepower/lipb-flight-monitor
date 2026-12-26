@@ -110,6 +110,18 @@ describe("forecastMovement", () => {
   it("ignores a live row that only repeats the plan", () => {
     const m = flight("BQ1950", "departure", "13:00", { source: "ops", status: "scheduled", scheduledAt: at("13:00") });
     expect(forecastMovement(m, [m], STATS).basis).toBe("schedule");
+    const padded = { ...m, at: at("13:10") };
+    expect(forecastMovement(padded, [padded], STATS).basis).toBe("schedule");
+    const moved = { ...m, at: at("13:40") };
+    expect(forecastMovement(moved, [moved], STATS).basis).toBe("live");
+  });
+
+  it("would not have promised 15:40 on 26 Dec, when BQ1954 left at 15:43", () => {
+    const m = flight("BQ1954", "departure", "14:25", { source: "ops", status: "scheduled", at: at("14:35"), scheduledAt: at("14:25") });
+    const [late] = trackMovements(withForecasts([m], STATS), { now: at("15:40"), opsFresh: true });
+    expect(late.tracking).toBe("overdue");
+    const solidAt = (t: string) => vfrWindowsForDay(DAY, [late], 20).some((w) => w.start <= at(t) && w.end > at(t));
+    expect(solidAt("15:43")).toBe(false);
   });
 });
 

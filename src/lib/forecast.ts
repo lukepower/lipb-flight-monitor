@@ -283,6 +283,8 @@ function fromRotation(
 
 /** Live-board row that only repeats the plan carries no news about today. */
 const SAME_AS_PLAN_MIN = 5;
+/** Rows still "scheduled" show the plan plus about 10 min of taxi time. */
+const SAME_AS_PLAN_SCHEDULED_MIN = 15;
 
 export function forecastMovement(
   m: Movement,
@@ -308,7 +310,10 @@ export function forecastMovement(
     onBoard &&
     (m.scheduledAt == null ||
       Math.abs(m.at.getTime() - m.scheduledAt.getTime()) >
-        SAME_AS_PLAN_MIN * 60_000);
+        (m.status === "scheduled"
+          ? SAME_AS_PLAN_SCHEDULED_MIN
+          : SAME_AS_PLAN_MIN) *
+          60_000);
   if (news) {
     const { early, late } = LIVE_RANGE.estimate;
     return around(m.at, early, late, "live", "live board estimate");
